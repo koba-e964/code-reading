@@ -1,0 +1,11 @@
+{
+  "bits": 383,
+  "A_start": 6,
+  "A_step": 4,
+  "a": -1,
+  "basepoint_rule": "minimum positive Montgomery u in prime subgroup, even Edwards x",
+  "cofactor": 8,
+  "embedding_degree_min": 101,
+  "min_cm_discriminant_exclusive": "1267650600228229401496703205376",
+  "twist_cofactor": 4
+}
