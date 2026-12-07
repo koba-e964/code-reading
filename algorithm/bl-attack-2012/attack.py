@@ -1,41 +1,69 @@
-
-from random import Random
+from dataclasses import dataclass
 from hashlib import blake2b
+from random import Random
 from statistics import mean
-from typing import Optional
-
-# 型の定義
-GroupElem = int
 
 # 群の定義
 N = 1009
 P = 10091
-G = 1024
+
+
+@dataclass(frozen=True, slots=True)
+class GroupElem:
+    """An element of the order-N multiplicative subgroup modulo P."""
+
+    value: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.value, int):
+            raise TypeError("GroupElem value must be an integer")
+        value = self.value % P
+        if pow(value, N, P) != 1:
+            raise ValueError("Value is not in the order-N subgroup")
+        object.__setattr__(self, "value", value)
+
+    def __mul__(self, other: "GroupElem") -> "GroupElem":
+        if not isinstance(other, GroupElem):
+            return NotImplemented
+        return GroupElem(self.value * other.value)
+
+    def __pow__(self, exponent: int) -> "GroupElem":
+        if not isinstance(exponent, int):
+            return NotImplemented
+        return GroupElem(pow(self.value, exponent % N, P))
+
+    def __truediv__(self, other: "GroupElem") -> "GroupElem":
+        if not isinstance(other, GroupElem):
+            return NotImplemented
+        return self * other**-1
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+G = GroupElem(1024)
 
 # 実験パラメータ
-M = 10   # テーブルサイズ
-L = 10   # 目標平均歩行長
-R = 20   # ジャンプの種類
+M = 10  # テーブルサイズ
+L = 10  # 目標平均歩行長
+R = 20  # ジャンプの種類
 
 rng = Random(42)
 
-assert pow(G, N, P) == 1 and G != 1
+assert G**N == GroupElem(1) and G != GroupElem(1)
 
 # r-adding walk のジャンプ
 s = [rng.randrange(1, N) for _ in range(R)]
-jumps = [pow(G, a, P) for a in s]
+jumps = [G**a for a in s]
 
 
 def tags(x: GroupElem) -> tuple[int, int]:
     """群要素から決定論的な擬似乱数を生成"""
     h = blake2b(str(x).encode(), digest_size=16).digest()
-    return (
-        int.from_bytes(h[:8], "big"),
-        int.from_bytes(h[8:], "big")
-    )
+    return (int.from_bytes(h[:8], "big"), int.from_bytes(h[8:], "big"))
 
 
-def walk(x: GroupElem) -> tuple[Optional[GroupElem], int, list[int]]:
+def walk(x: GroupElem) -> tuple[GroupElem | None, int, list[GroupElem]]:
     """Distinguished point まで歩く"""
     offset = 0
     path = [x]
@@ -53,7 +81,7 @@ def walk(x: GroupElem) -> tuple[Optional[GroupElem], int, list[int]]:
 
         # 次の点へ移動
         i = a % R
-        x = x * jumps[i] % P
+        x = x * jumps[i]
 
         # 離散対数の変化量を記録
         offset = (offset + s[i]) % N
@@ -63,16 +91,16 @@ def walk(x: GroupElem) -> tuple[Optional[GroupElem], int, list[int]]:
     return None, offset, path
 
 
-def precompute() -> tuple[dict[GroupElem, int], set[int], int]:
-    table = {}
-    visited = set()
+def precompute() -> tuple[dict[GroupElem, int], set[GroupElem], int]:
+    table: dict[GroupElem, int] = {}
+    visited: set[GroupElem] = set()
     cost = 0
 
     for _ in range(10000):
         a = rng.randrange(N)
 
         # 離散対数が既知の点から出発
-        x = pow(G, a, P)
+        x = G**a
 
         d, delta, path = walk(x)
         cost += len(path) - 1
@@ -90,23 +118,25 @@ def precompute() -> tuple[dict[GroupElem, int], set[int], int]:
     raise RuntimeError("Too few distinguished points")
 
 
-def query(h: GroupElem, table: dict[GroupElem, int]) -> tuple[int, int, int, list[int]]:
+def query(
+    h: GroupElem, table: dict[GroupElem, int]
+) -> tuple[int, int, int, list[GroupElem]]:
     cost = 0
 
     for attempt in range(1, 10001):
         b = rng.randrange(N)
 
         # 離散対数が未知の点から出発
-        x = h * pow(G, b, P) % P
+        x = h * G**b
 
         d, delta, path = walk(x)
         cost += len(path) - 1
 
-        if d in table:
+        if d is not None and d in table:
             k = (table[d] - b - delta) % N
 
             # 正しさの検証
-            assert pow(G, k, P) == h
+            assert G**k == h
 
             return k, cost, attempt, path
 
@@ -115,15 +145,12 @@ def query(h: GroupElem, table: dict[GroupElem, int]) -> tuple[int, int, int, lis
 
 # -------- 実験 --------
 
+
 def main() -> None:
     table, visited, pre_cost = precompute()
 
     # 全群要素を調べ、実際のカバー範囲を測定
-    covered = {
-        pow(G, a, P)
-        for a in range(N)
-        if walk(pow(G, a, P))[0] in table
-    }
+    covered = {G**a for a in range(N) if walk(G**a)[0] in table}
 
     print("Stored endpoints:", len(table))
     print("Precomputation steps:", pre_cost)
@@ -133,7 +160,7 @@ def main() -> None:
 
     # 1回のクエリ
     k = rng.randrange(N)
-    h = pow(G, k, P)
+    h = G**k
 
     answer, cost, attempts, path = query(h, table)
 
@@ -150,11 +177,12 @@ def main() -> None:
 
     for _ in range(200):
         k = rng.randrange(N)
-        answer, cost, _, _ = query(pow(G, k, P), table)
+        answer, cost, _, _ = query(G**k, table)
         assert answer == k
         costs.append(cost)
 
     print("Average query steps:", mean(costs))
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()

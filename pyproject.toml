@@ -9,3 +9,8 @@ dependencies = [
 
 [tool.ruff.lint]
 extend-select = ["ANN"]
+
+[dependency-groups]
+dev = [
+    "ty==1.2.0",
+]
