@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from itertools import product
 from functools import reduce
+from math import gcd
 from typing import Iterable, Sequence
 
 Polynomial = list[int]  # 係数を低次数から並べる
@@ -90,6 +91,72 @@ def _canonical_vector(vector: Sequence[int], prime: int) -> Vector:
 
 def _dot(left: Sequence[int], right: Sequence[int], prime: int) -> int:
     return sum(a * b for a, b in zip(left, right)) % prime
+
+
+def _crt_integer(residues: Sequence[int], moduli: Sequence[int]) -> tuple[int, int]:
+    """Return the symmetric CRT representative and the combined modulus."""
+    if len(residues) != len(moduli) or not residues:
+        raise ValueError("residues and moduli must be non-empty and equally sized")
+    value, modulus = 0, 1
+    for residue, next_modulus in zip(residues, moduli):
+        if next_modulus < 2 or gcd(modulus, next_modulus) != 1:
+            raise ValueError("moduli must be pairwise coprime integers >= 2")
+        residue %= next_modulus
+        step = (residue - value) * pow(modulus, -1, next_modulus)
+        value += modulus * (step % next_modulus)
+        modulus *= next_modulus
+        value %= modulus
+    if value > modulus // 2:
+        value -= modulus
+    return value, modulus
+
+
+def crt_theta_coefficients(
+    coefficients_by_prime: Sequence[Sequence[Polynomial]],
+    primes: Sequence[int],
+    coefficient_bound: int | None = None,
+) -> list[Polynomial]:
+    """Reconstruct integer coefficients of F from several small primes.
+
+    ``coefficient_bound`` is required for a uniqueness guarantee: the product
+    of the moduli must exceed twice this bound. Missing high-degree terms are
+    treated as zero. The returned coefficients use the same low-degree-first
+    representation as ``_theta_polynomial_coefficients``.
+    """
+    if len(coefficients_by_prime) != len(primes) or not primes:
+        raise ValueError("one coefficient table is required per prime")
+    if coefficient_bound is not None and coefficient_bound < 0:
+        raise ValueError("coefficient_bound must be non-negative")
+    if coefficient_bound is not None:
+        modulus_product = 1
+        for prime in primes:
+            modulus_product *= prime
+        if modulus_product <= 2 * coefficient_bound:
+            raise ValueError("combined modulus is too small for the coefficient bound")
+
+    y_degree = max(len(table) for table in coefficients_by_prime)
+    x_degree = max(
+        (len(polynomial) for table in coefficients_by_prime for polynomial in table),
+        default=1,
+    )
+    reconstructed: list[Polynomial] = []
+    for y_index in range(y_degree):
+        polynomial: Polynomial = []
+        for x_index in range(x_degree):
+            residues = [
+                table[y_index][x_index] if y_index < len(table) and x_index < len(table[y_index]) else 0
+                for table in coefficients_by_prime
+            ]
+            value, _ = _crt_integer(residues, primes)
+            if coefficient_bound is not None and abs(value) > coefficient_bound:
+                raise ValueError("coefficient is outside the supplied bound")
+            polynomial.append(value)
+        while len(polynomial) > 1 and polynomial[-1] == 0:
+            polynomial.pop()
+        reconstructed.append(polynomial or [0])
+    while len(reconstructed) > 1 and reconstructed[-1] == [0]:
+        reconstructed.pop()
+    return reconstructed
 
 
 def zero_locus(matrix: Sequence[Sequence[int]], prime: int) -> set[Vector]:
