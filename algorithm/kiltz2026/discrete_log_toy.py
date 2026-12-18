@@ -159,6 +159,33 @@ def crt_theta_coefficients(
     return reconstructed
 
 
+def recover_parameter_from_coefficients(
+    coefficients: Sequence[Polynomial], prime: int
+) -> tuple[int, Polynomial]:
+    """Recover the unique parameter from an already constructed F."""
+    if not coefficients or len(coefficients) < 2:
+        raise ValueError("F must have at least one non-leading coefficient")
+    common_factor = reduce(
+        lambda left, right: _gcd_poly(left, right, prime),
+        [
+            _normalize(
+                [coefficient % prime for coefficient in polynomial], prime
+            )
+            for polynomial in coefficients[:-1]
+        ],
+    )
+    candidates = [
+        value
+        for value in range(prime)
+        if sum(coefficient * value**degree for degree, coefficient in enumerate(common_factor))
+        % prime
+        == 0
+    ]
+    if len(candidates) != 1:
+        raise ValueError(f"parameter is not unique: {candidates}")
+    return candidates[0], common_factor
+
+
 def zero_locus(matrix: Sequence[Sequence[int]], prime: int) -> set[Vector]:
     """Enumerate the toy zero locus ``{z | exists i: m_i dot z = 0}``."""
     if not matrix or any(not row for row in matrix):
@@ -258,21 +285,9 @@ def recover_parameter(matrix: Sequence[Sequence[int]], prime: int) -> tuple[int,
     if not matrix or any(not row for row in matrix):
         raise ValueError("matrix must be non-empty")
 
-    coefficients = _theta_polynomial_coefficients(matrix, prime)
-    common_factor = reduce(
-        lambda left, right: _gcd_poly(left, right, prime),
-        coefficients[:-1],
+    return recover_parameter_from_coefficients(
+        _theta_polynomial_coefficients(matrix, prime), prime
     )
-    candidates = [
-        value
-        for value in range(prime)
-        if sum(coefficient * value**degree for degree, coefficient in enumerate(common_factor))
-        % prime
-        == 0
-    ]
-    if len(candidates) != 1:
-        raise ValueError(f"parameter is not unique: {candidates}")
-    return candidates[0], common_factor
 
 
 def _make_example(prime: int, secret: int) -> list[list[int]]:
@@ -287,6 +302,36 @@ def _make_example(prime: int, secret: int) -> list[list[int]]:
             ]
         )
     return rows
+
+
+def _make_crt_example() -> list[list[int]]:
+    """Use rows with a common integer normalization and root one."""
+    return [[1, -1, 0], [0, 1, -1], [1, 0, -1]]
+
+
+def recover_parameter_via_zero_loci_and_crt(
+    matrix: Sequence[Sequence[int]],
+    primes: Sequence[int],
+    target_prime: int,
+    coefficient_bound: int,
+) -> tuple[int, Polynomial]:
+    """Run zero-locus recovery, CRT reconstruction, and gcd extraction.
+
+    The input rows must use a common integer normalization. In this toy model
+    that means the first nonzero coefficient of each row is one; otherwise the
+    projective scaling ambiguity makes coefficient-wise CRT ill-defined.
+    """
+    tables = []
+    for prime in primes:
+        reduced_matrix = [
+            [coefficient % prime for coefficient in row] for row in matrix
+        ]
+        normals = recover_hyperplane_normals(
+            zero_locus(reduced_matrix, prime), prime, len(matrix[0]), len(matrix)
+        )
+        tables.append(_theta_polynomial_coefficients(normals, prime))
+    coefficients = crt_theta_coefficients(tables, primes, coefficient_bound)
+    return recover_parameter_from_coefficients(coefficients, target_prime)
 
 
 if __name__ == "__main__":

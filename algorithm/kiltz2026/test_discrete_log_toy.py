@@ -2,11 +2,13 @@ import unittest
 
 from discrete_log_toy import (
     _canonical_vector,
+    _make_crt_example,
     _make_example,
     _theta_polynomial_coefficients,
     crt_theta_coefficients,
     recover_hyperplane_normals,
     recover_parameter,
+    recover_parameter_via_zero_loci_and_crt,
     zero_locus,
 )
 
@@ -26,7 +28,7 @@ class RecoverParameterTest(unittest.TestCase):
         self.assertEqual(normals, expected)
 
     def test_reconstructs_theta_coefficients_with_crt(self) -> None:
-        integer_matrix = [[-3, 1, 0], [0, -3, 1], [-3, -2, 1]]
+        integer_matrix = _make_crt_example()
         primes = [101, 103, 107, 109]
         tables = [
             _theta_polynomial_coefficients(
@@ -40,6 +42,13 @@ class RecoverParameterTest(unittest.TestCase):
             [[value % 1_000_003 for value in polynomial] for polynomial in reconstructed],
             expected,
         )
+
+    def test_runs_the_complete_toy_pipeline(self) -> None:
+        recovered, common_factor = recover_parameter_via_zero_loci_and_crt(
+            _make_crt_example(), [5, 7, 11, 13, 17], 19, 1_000
+        )
+        self.assertEqual(recovered, 1)
+        self.assertEqual(common_factor, [1, 17, 1])
 
 
 if __name__ == "__main__":
