@@ -8,10 +8,12 @@ r"""論文の「零点からパラメータを復元する」部分の小さな�
 
 from __future__ import annotations
 
+from itertools import product
 from functools import reduce
 from typing import Iterable, Sequence
 
 Polynomial = list[int]  # 係数を低次数から並べる
+Vector = tuple[int, ...]
 
 
 def _normalize(poly: Iterable[int], prime: int) -> Polynomial:
@@ -76,6 +78,92 @@ def _row_as_polynomial(row: Sequence[int], prime: int) -> Polynomial:
     return _normalize(row, prime)
 
 
+def _canonical_vector(vector: Sequence[int], prime: int) -> Vector:
+    """Normalize a nonzero vector to represent a projective class."""
+    vector = tuple(coordinate % prime for coordinate in vector)
+    for coordinate in vector:
+        if coordinate:
+            inverse = pow(coordinate, -1, prime)
+            return tuple(value * inverse % prime for value in vector)
+    raise ValueError("zero vector has no projective representative")
+
+
+def _dot(left: Sequence[int], right: Sequence[int], prime: int) -> int:
+    return sum(a * b for a, b in zip(left, right)) % prime
+
+
+def zero_locus(matrix: Sequence[Sequence[int]], prime: int) -> set[Vector]:
+    """Enumerate the toy zero locus ``{z | exists i: m_i dot z = 0}``."""
+    if not matrix or any(not row for row in matrix):
+        raise ValueError("matrix must be non-empty")
+    dimension = len(matrix[0])
+    if any(len(row) != dimension for row in matrix):
+        raise ValueError("matrix rows must have the same dimension")
+    return {
+        point
+        for point in product(range(prime), repeat=dimension)
+        if any(_dot(row, point, prime) == 0 for row in matrix)
+    }
+
+
+def recover_hyperplane_normals(
+    locus: set[Vector], prime: int, dimension: int, number_of_hyperplanes: int
+) -> list[Vector]:
+    """Recover projective hyperplane normals from a small enumerated union.
+
+    The result is unique only up to nonzero scalar multiplication and order.
+    This is deliberately brute force: it is the finite-field analogue of the
+    paper's small-prime experiment, not its large-scale theta-function step.
+    """
+    if dimension < 1 or number_of_hyperplanes < 1:
+        raise ValueError("dimension and number_of_hyperplanes must be positive")
+    points = {
+        tuple(coordinate % prime for coordinate in point) for point in locus
+    }
+    if any(len(point) != dimension for point in points):
+        raise ValueError("locus points must have the requested dimension")
+
+    candidates: list[tuple[Vector, set[Vector]]] = []
+    for normal in product(range(prime), repeat=dimension):
+        if not any(normal):
+            continue
+        representative = _canonical_vector(normal, prime)
+        if representative != normal:
+            continue
+        hyperplane = {
+            point
+            for point in product(range(prime), repeat=dimension)
+            if _dot(representative, point, prime) == 0
+        }
+        if hyperplane <= points:
+            candidates.append((representative, hyperplane))
+
+    by_point = {
+        point: [candidate for candidate in candidates if point in candidate[1]]
+        for point in points
+    }
+
+    def search(chosen: list[tuple[Vector, set[Vector]]], covered: set[Vector]):
+        if len(chosen) == number_of_hyperplanes:
+            return chosen if covered == points else None
+        uncovered = points - covered
+        if not uncovered:
+            return None
+        point = min(uncovered, key=lambda value: len(by_point[value]))
+        for candidate in by_point[point]:
+            if candidate in chosen:
+                continue
+            result = search(chosen + [candidate], covered | candidate[1])
+            if result is not None:
+                return result
+        return None
+
+    result = search([], set())
+    if result is None:
+        raise ValueError("could not recover the requested hyperplanes")
+    return sorted(normal for normal, _ in result)
+
+
 def _theta_polynomial_coefficients(
     matrix: Sequence[Sequence[int]], prime: int
 ) -> list[Polynomial]:
@@ -135,10 +223,14 @@ def _make_example(prime: int, secret: int) -> list[list[int]]:
 
 
 if __name__ == "__main__":
-    prime, secret = 101, 37
+    prime, secret = 5, 2
     matrix = _make_example(prime, secret)
-    recovered, common_factor = recover_parameter(matrix, prime)
+    locus = zero_locus(matrix, prime)
+    normals = recover_hyperplane_normals(locus, prime, 3, len(matrix))
+    recovered, common_factor = recover_parameter(normals, prime)
     print(f"F_{{{prime}}} の行列: {matrix}")
+    print(f"零点集合の大きさ: {len(locus)}")
+    print(f"復元した法線（スカラー倍を正規化）: {normals}")
     print(f"係数の gcd: {common_factor}  (X の低次数から表示)")
     print(f"秘密のパラメータ: {recovered}")
     assert recovered == secret
